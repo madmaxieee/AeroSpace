@@ -62,6 +62,7 @@ if /bin/test -z "${NUKE_PATH:-}"; then
     add-optional-dep-to-bin bundle # build-docs.sh
     add-optional-dep-to-bin bundler # build-docs.sh
     add-optional-dep-to-bin gpg # script/publish-site.sh (Authentication via gpg)
+    add-optional-dep-to-bin gh # script/publish-release.sh
     add-optional-dep-to-bin git
     add-swift-to-bin
     add-optional-dep-to-bin swiftly
@@ -70,3 +71,13 @@ if /bin/test -z "${NUKE_PATH:-}"; then
     chmod +x .deps/bin/*
     export NUKE_PATH=1
 fi
+
+parse-github-repo() {
+    local url="${1%/}"
+    url="${url%.git}"
+    if [[ "$url" =~ ^(https://|ssh://git@|git@)github\.com[:/]([^/]+/[^/]+)$ ]]; then
+        printf '%s\n' "${BASH_REMATCH[2]}"
+        return 0
+    fi
+    return 1
+}
