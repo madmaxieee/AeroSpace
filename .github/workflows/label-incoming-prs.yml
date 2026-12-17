@@ -6,6 +6,7 @@ on:
 
 jobs:
   label-incoming-prs:
+    if: github.repository == 'nikitabobko/AeroSpace'
     name: Label incoming PRs
     runs-on: ubuntu-latest
     permissions:

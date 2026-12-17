@@ -7,12 +7,13 @@ on:
 
 jobs:
   build:
+    if: github.repository == 'nikitabobko/AeroSpace'
     uses: ./.github/workflows/build.yml
 
   fast-forward-main:
     name: Fast-forward main
     needs: build
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.repository == 'nikitabobko/AeroSpace' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
