@@ -2,7 +2,19 @@
 cd "$(dirname "$0")"
 source ./script/setup.sh
 
-build_version="0.0.0-SNAPSHOT"
+default-build-version() {
+    # Defaulting local release builds to 0.0.0-SNAPSHOT breaks third-party IPC clients
+    # (e.g. SwipeAeroSpace) that gate socket protocol v1 on CFBundleShortVersionString >= 0.21.
+    local latest_tag
+    latest_tag=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+    if test -n "$latest_tag"; then
+        echo "${latest_tag#v}-SNAPSHOT"
+    else
+        echo "0.0.0-SNAPSHOT"
+    fi
+}
+
+build_version=""
 codesign_identity="aerospace-codesign-certificate"
 while test $# -gt 0; do
     case $1 in
@@ -11,6 +23,9 @@ while test $# -gt 0; do
         *) echo "Unknown option $1" > /dev/stderr; exit 1 ;;
     esac
 done
+if test -z "$build_version"; then
+    build_version=$(default-build-version)
+fi
 
 source ./versions.sh
 export SWIFTPM_MACOS_MIN_DEPLOYMENT_TARGET=$MACOS_MIN_DEPLOYMENT_TARGET
@@ -80,9 +95,16 @@ cd -
 #################
 ### Brew Cask ###
 #################
+homepage="https://github.com/nikitabobko/AeroSpace"
+origin_url=$(git remote get-url origin 2>/dev/null || true)
+if origin_repo=$(parse-github-repo "$origin_url"); then
+    homepage="https://github.com/$origin_repo"
+fi
+
 for cask_name in aerospace aerospace-dev; do
     ./script/build-brew-cask.sh \
         --cask-name "$cask_name" \
+        --homepage "$homepage" \
         --zip-uri ".release/AeroSpace-v$build_version.zip" \
         --build-version "$build_version"
 done
