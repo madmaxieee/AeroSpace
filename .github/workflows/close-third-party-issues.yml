@@ -6,6 +6,7 @@ on:
 
 jobs:
   close-third-party-issues:
+    if: github.repository == 'nikitabobko/AeroSpace'
     name: Close third party issues
     runs-on: ubuntu-latest
     permissions:
