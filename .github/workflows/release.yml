@@ -1,0 +1,83 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (e.g. 0.22.2-Beta-fork.1)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark release as a pre-release'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  AEROSPACE_VERBOSE_BUILD: 1
+  SWIFTPM_WARNINGS_AS_ERRORS: 1
+
+jobs:
+  release:
+    if: github.repository != 'nikitabobko/AeroSpace'
+    name: Build & publish release
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Resolve release version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$INPUT_VERSION"
+          fi
+          if [ -z "$VERSION" ] || [[ "$VERSION" == v* ]] || [[ "$VERSION" =~ [[:space:]] ]]; then
+            echo "Invalid version '$VERSION': pass version without leading 'v' or whitespace (e.g. 0.22.2-Beta-fork.1)" >&2
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - run: ./.github/gh-actions-runner-xcode-select.sh
+      - run: brew install bash fish
+      - run: HOMEBREW_DISABLE_LOAD_FORMULA=1 brew update # Needed for swiftly :(
+      - run: brew install swiftly
+      - run: swiftly init --skip-install --assume-yes --verbose && swiftly install
+      - run: ./build-release.sh --build-version "$VERSION" --codesign-identity -
+      - run: cat ./.release/build-cli.log
+        if: ${{ always() }}
+      - run: cat ./.release/build-app.log
+        if: ${{ always() }}
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          args=(
+            "v$VERSION"
+            "./.release/AeroSpace-v${VERSION}.zip"
+            --repo "$GITHUB_REPOSITORY"
+            --title "v$VERSION"
+            --generate-notes
+          )
+          if [ "$EVENT_NAME" = "push" ]; then
+            args+=(--verify-tag)
+          else
+            args+=(--target "$GITHUB_SHA")
+          fi
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          gh release create "${args[@]}"
