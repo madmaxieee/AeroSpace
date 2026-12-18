@@ -5,6 +5,12 @@ import Common
 private var activeRefreshTask: Task<(), any Error>? = nil
 
 @MainActor
+private var activeLightSessionCompletion: Task<Void, Never>? = nil
+
+@TaskLocal
+private var isInLightSession = false
+
+@MainActor
 func scheduleCancellableCompleteRefreshSession(
     _ event: RefreshSessionEvent,
     optimisticallyPreLayoutWorkspaces: Bool = false,
@@ -63,29 +69,38 @@ func runLightSession<T>(
     _: RunSessionGuard,
     body: @MainActor () async throws -> T,
 ) async throws -> T {
+    check(!isInLightSession, "Nested runLightSession calls are not allowed")
+    let previous = activeLightSessionCompletion
+    let (completion, completionContinuation) = AsyncStream.makeStream(of: Never.self)
+    activeLightSessionCompletion = Task.startUnstructured { for await _ in completion {} }
+    defer { completionContinuation.finish() }
+    await previous?.value
+
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
     activeRefreshTask?.cancel() // Give priority to runSession
-    return try await $refreshSessionEvent.withValue(event) {
-        let nativeFocused = try await getNativeFocusedWindow(.cancellable)
-        if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
-        updateFocusCache(nativeFocused)
-        let focusBefore = globalFocus.windowOrNil
+    return try await $isInLightSession.withValue(true) {
+        try await $refreshSessionEvent.withValue(event) {
+            let nativeFocused = try await getNativeFocusedWindow(.cancellable)
+            if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
+            updateFocusCache(nativeFocused)
+            let focusBefore = globalFocus.windowOrNil
 
-        await refreshModel_nonCancellable()
-        let result = try await body()
-        await refreshModel_nonCancellable()
+            await refreshModel_nonCancellable()
+            let result = try await body()
+            await refreshModel_nonCancellable()
 
-        let focusAfter = globalFocus.windowOrNil
+            let focusAfter = globalFocus.windowOrNil
 
-        updateTrayText()
-        SecureInputPanel.shared.refresh()
-        if !event.isFocusFollowsMouse { try await layoutWorkspaces() }
-        if focusBefore != focusAfter {
-            focusAfter?.nativeFocus() // syncFocusToMacOs
+            updateTrayText()
+            SecureInputPanel.shared.refresh()
+            if !event.isFocusFollowsMouse { try await layoutWorkspaces() }
+            if focusBefore != focusAfter {
+                focusAfter?.nativeFocus() // syncFocusToMacOs
+            }
+            if !event.isFocusFollowsMouse { scheduleCancellableCompleteRefreshSession(event) }
+            return result
         }
-        if !event.isFocusFollowsMouse { scheduleCancellableCompleteRefreshSession(event) }
-        return result
     }
 }
 
