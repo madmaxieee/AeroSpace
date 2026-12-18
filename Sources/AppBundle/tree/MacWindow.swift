@@ -102,6 +102,12 @@ final class MacWindow: Window {
             switch parent.cases {
                 case .tilingContainer, .floatingWindowsContainer, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
                     let deadWindowFocus = deadWindowWorkspace.toLiveFocus()
+                    if deadWindowWorkspace != focus.workspace {
+                        _ = restoreClobberedMonitorWorkspaceIfNeeded(
+                            fromWorkspace: deadWindowWorkspace,
+                            toWorkspace: focus.workspace,
+                        )
+                    }
                     _ = setFocus(to: deadWindowFocus)
                     if mustNativeFocusAfterWindowDestruction(
                         focusedAppPid: focus.windowOrNil?.app.pid,

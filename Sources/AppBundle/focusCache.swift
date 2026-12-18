@@ -46,7 +46,24 @@ func applyFocusCacheObservation(
         adopt: {
             if let nativeFocused {
                 if nativeFocused.windowId != lastKnownNativeFocusedWindowId {
+                    let oldFocus = globalFocus
+                    let targetWorkspace = nativeFocused.visualWorkspace
+                    let targetMonitor = targetWorkspace?.workspaceMonitorInfo
+                    let prevVisibleOnTargetMonitor = targetMonitor?.visibleWorkspace
                     _ = nativeFocused.focusWindow()
+                    if let targetWorkspace,
+                       let targetMonitor,
+                       let prevVisibleOnTargetMonitor,
+                       targetMonitor.visibleWorkspace == targetWorkspace
+                    {
+                        ClobberedMonitorWorkspaceTracker.shared.record(
+                            fromWorkspaceName: oldFocus.workspace.name,
+                            toWorkspaceName: targetWorkspace.name,
+                            fromMonitorTopLeft: oldFocus.workspace.workspaceMonitorInfo.rect.topLeftCorner,
+                            toMonitorTopLeft: targetMonitor.rect.topLeftCorner,
+                            prevVisibleWorkspaceName: prevVisibleOnTargetMonitor.name,
+                        )
+                    }
                     lastKnownNativeFocusedWindowId = nativeFocused.windowId
                 }
                 (nativeFocused.app as? MacApp)?.lastFocusedNativeWindowOpaqueId = nativeFocused.windowId
