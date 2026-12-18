@@ -69,6 +69,7 @@ func setUpWorkspacesForTests() {
     TestApp.shared.focusedWindow = nil
     TestApp.shared.windows = []
     NativeFocusReboundGuard.shared.clear()
+    resetFocusCacheForTests()
 
     global_layoutForNextDetectedWindow = nil
 }

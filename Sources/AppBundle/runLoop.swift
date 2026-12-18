@@ -20,13 +20,16 @@ extension Thread {
     ) async throws -> T { // todo try to convert to typed throws
         try checkCancellation(cm)
         let job = RunLoopJob(cm)
-        return try await withTaskCancellationHandler {
+        let result = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
                 // It's unsafe to implicitly cancel because cont.resume should be invoked exactly once
                 self.runInLoopAsync(job: job, autoCheckCancelled: false) { job in
                     do {
                         try job.checkCancellation()
-                        cont.resume(returning: try body(job))
+                        let result = try body(job)
+                        // Discard stale results if cancelled while body(job) was running (side effects already occurred)
+                        try job.checkCancellation()
+                        cont.resume(returning: result)
                     } catch {
                         if cm == .nonCancellable { die() }
                         cont.resume(throwing: error)
@@ -36,6 +39,8 @@ extension Thread {
         } onCancel: {
             job.cancel()
         }
+        try checkCancellation(cm)
+        return result
     }
 }
 

@@ -5,21 +5,40 @@ import Common
 var appForTests: (any AbstractApp)? = nil
 
 @MainActor
-private var focusedApp: (any AbstractApp)? {
-    get async throws {
-        if isUnitTest {
-            return appForTests
-        } else {
-            check(appForTests == nil)
-            return switch NSWorkspace.shared.frontmostApplication {
-                case let frontmostApplication?: try await MacApp.getOrRegister(frontmostApplication)
-                case nil: nil
-            }
-        }
+func getNativeFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
+    if isUnitTest {
+        return try await appForTests?.getFocusedWindow(cm)
+    } else {
+        check(appForTests == nil)
+        return try await getNativeFocusedWindow(
+            cm,
+            getFrontmostPid: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+            getFocusedApp: {
+                guard let frontmostApplication = NSWorkspace.shared.frontmostApplication,
+                      let app = try await MacApp.getOrRegister(frontmostApplication)
+                else { return nil }
+                return (frontmostApplication.processIdentifier, app)
+            },
+        )
     }
 }
 
 @MainActor
-func getNativeFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
-    try await focusedApp?.getFocusedWindow(cm)
+func getNativeFocusedWindow(
+    _ cm: CancellationMode,
+    getFrontmostPid: @MainActor () -> pid_t?,
+    getFocusedApp: @MainActor () async throws -> (pid: pid_t, app: any AbstractApp)?,
+) async throws -> Window? {
+    for _ in 0 ..< 3 {
+        try checkCancellation(cm)
+        guard let (initialPid, app) = try await getFocusedApp() else { return nil }
+        try checkCancellation(cm)
+        if getFrontmostPid() != initialPid { continue }
+        let window = try await app.getFocusedWindow(cm)
+        try checkCancellation(cm)
+        if getFrontmostPid() == initialPid {
+            return window
+        }
+    }
+    return nil
 }
