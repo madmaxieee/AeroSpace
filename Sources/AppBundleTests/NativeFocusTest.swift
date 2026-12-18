@@ -219,6 +219,106 @@ struct NativeFocusTest {
         }
     }
 
+    @Test func testGetNativeFocusedWindowRetriesWhenFrontmostAppChanges() async throws {
+        setUpWorkspacesForTests()
+        let workspace = Workspace.get(byName: "a")
+        let chromeWindow = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+        let textEditWindow = TestWindow.new(id: 2, parent: workspace.rootTilingContainer)
+
+        final class MockApp: AbstractApp {
+            let pid: Int32
+            let rawAppBundleId: String? = nil
+            let name: String? = nil
+            let execPath: String? = nil
+            let bundlePath: String? = nil
+            let onGetFocusedWindow: @MainActor () async throws -> Window?
+
+            init(pid: Int32, onGetFocusedWindow: @escaping @MainActor () async throws -> Window?) {
+                self.pid = pid
+                self.onGetFocusedWindow = onGetFocusedWindow
+            }
+
+            @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
+                try await onGetFocusedWindow()
+            }
+        }
+
+        var frontmostPid: Int32? = 100
+        let chromeApp = MockApp(pid: 100) {
+            await Task.yield()
+            // Simulate SETFRONT switching macOS to TextEdit while Chrome's AxAppThread was busy
+            frontmostPid = 200
+            return chromeWindow
+        }
+        let textEditApp = MockApp(pid: 200) {
+            textEditWindow
+        }
+
+        let result = try await getNativeFocusedWindow(
+            .cancellable,
+            getFrontmostPid: { frontmostPid },
+            getFocusedApp: {
+                switch frontmostPid {
+                    case 100: (100, chromeApp)
+                    case 200: (200, textEditApp)
+                    default: nil
+                }
+            },
+        )
+        assertEquals(result?.windowId, textEditWindow.windowId)
+    }
+
+    @Test func testGetNativeFocusedWindowReturnsNilWhenNoFrontmostApp() async throws {
+        let result = try await getNativeFocusedWindow(
+            .cancellable,
+            getFrontmostPid: { nil },
+            getFocusedApp: { nil },
+        )
+        assertEquals(result?.windowId, nil)
+    }
+
+    @Test func testGetNativeFocusedWindowCapsRetriesWhenFrontmostAppKeepsChanging() async throws {
+        setUpWorkspacesForTests()
+        let workspace = Workspace.get(byName: "a")
+        let window = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+
+        final class MockApp: AbstractApp {
+            let pid: Int32
+            let rawAppBundleId: String? = nil
+            let name: String? = nil
+            let execPath: String? = nil
+            let bundlePath: String? = nil
+            let onGetFocusedWindow: @MainActor () async throws -> Window?
+
+            init(pid: Int32, onGetFocusedWindow: @escaping @MainActor () async throws -> Window?) {
+                self.pid = pid
+                self.onGetFocusedWindow = onGetFocusedWindow
+            }
+
+            @MainActor func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
+                try await onGetFocusedWindow()
+            }
+        }
+
+        var frontmostPid: Int32 = 100
+        var attempts = 0
+        let result = try await getNativeFocusedWindow(
+            .cancellable,
+            getFrontmostPid: { frontmostPid },
+            getFocusedApp: {
+                let currentPid = frontmostPid
+                let app = MockApp(pid: currentPid) {
+                    attempts += 1
+                    frontmostPid += 1
+                    return window
+                }
+                return (currentPid, app)
+            },
+        )
+        assertEquals(attempts, 3)
+        assertEquals(result?.windowId, nil)
+    }
+
     private func assertCancellation(
         sourceLocation: SourceLocation = #_sourceLocation,
         _ body: () throws -> (),
