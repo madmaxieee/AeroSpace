@@ -241,4 +241,52 @@ struct WindowDestructionFocusTest {
         assertFalse(restoreClobberedMonitorWorkspaceIfNeeded(fromWorkspace: ws5, toWorkspace: ws8))
         assertEquals(mainMonitorInfo.visibleWorkspace.name, "9")
     }
+
+    @Test func testResolveObservedFocusUsesObservedNonPopupWorkspaceAndAppPid() {
+        let wsA = Workspace.get(byName: "a")
+        let wsB = Workspace.get(byName: "b")
+        let fallbackOnWsA = TestWindow.new(id: 1, parent: wsA.rootTilingContainer)
+        let siblingOnWsB = TestWindow.new(id: 2, parent: wsB.rootTilingContainer)
+        assertTrue(fallbackOnWsA.focusWindow())
+
+        let resolved = resolveObservedFocusBeforeWindowDestruction(
+            globalFocus: globalFocus,
+            observedNativeFocused: siblingOnWsB,
+        )
+        assertEquals(resolved.appPid, siblingOnWsB.app.pid)
+        assertEquals(resolved.workspace, wsB)
+        assertTrue(mustNativeFocusAfterWindowDestruction(
+            focusedAppPid: resolved.appPid,
+            focusedWorkspace: resolved.workspace,
+            deadWindowAppPid: fallbackOnWsA.app.pid,
+            deadWindowWorkspace: wsA,
+        ))
+    }
+
+    @Test func testResolveObservedFocusIgnoresPopupAndNilObservedWindow() {
+        let wsA = Workspace.get(byName: "a")
+        let fallbackOnWsA = TestWindow.new(id: 1, parent: wsA.rootTilingContainer)
+        let popup = TestWindow.new(id: 2, parent: macosPopupWindowsContainer)
+        assertTrue(fallbackOnWsA.focusWindow())
+
+        let resolvedFromPopup = resolveObservedFocusBeforeWindowDestruction(
+            globalFocus: globalFocus,
+            observedNativeFocused: popup,
+        )
+        assertEquals(resolvedFromPopup.appPid, fallbackOnWsA.app.pid)
+        assertEquals(resolvedFromPopup.workspace, wsA)
+        assertFalse(mustNativeFocusAfterWindowDestruction(
+            focusedAppPid: resolvedFromPopup.appPid,
+            focusedWorkspace: resolvedFromPopup.workspace,
+            deadWindowAppPid: fallbackOnWsA.app.pid,
+            deadWindowWorkspace: wsA,
+        ))
+
+        let resolvedFromNil = resolveObservedFocusBeforeWindowDestruction(
+            globalFocus: globalFocus,
+            observedNativeFocused: nil,
+        )
+        assertEquals(resolvedFromNil.appPid, fallbackOnWsA.app.pid)
+        assertEquals(resolvedFromNil.workspace, wsA)
+    }
 }

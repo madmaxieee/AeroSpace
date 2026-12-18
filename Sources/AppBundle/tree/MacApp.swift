@@ -151,6 +151,24 @@ final class MacApp: AbstractApp {
         }
     }
 
+    @MainActor func isWindowDead(
+        _ windowId: OpaqueWindowId,
+        frontmostAppBundleId: String? = isUnitTest ? nil : NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+        _ cm: CancellationMode,
+    ) async throws -> Bool {
+        if nsApp.isTerminated { return true }
+        guard let thread else { return true }
+        guard let nativeWindowId = nativeWindowId(of: windowId) else { return true }
+        if frontmostAppBundleId == lockScreenAppBundleId { return false }
+        return try await thread.runInLoop(cm) { [windows] _ in
+            guard let window = windows.threadGuarded[nativeWindowId] else { return true }
+            return switch window.ax.containingNativeWindowId() {
+                case .res(_?), .timeout: false
+                case .res(nil): true
+            }
+        }
+    }
+
     @MainActor func nativeFocus(_ windowId: OpaqueWindowId) {
         if serverArgs.isReadOnly { return }
         MacApp.focusJob?.cancel()

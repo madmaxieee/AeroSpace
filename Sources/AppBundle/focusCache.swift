@@ -1,3 +1,4 @@
+import AppKit
 import Common
 
 @MainActor private var lastKnownNativeFocusedWindowId: OpaqueWindowId? = nil
@@ -77,4 +78,57 @@ func applyFocusCacheObservation(
             Window.get(byId: targetWindowId)?.macAppUnsafe.reassertWindowFocus(targetWindowId)
         },
     )
+}
+
+@MainActor func syncFocusFromMacOs(
+    _ nativeFocused: Window?,
+    isInitialFocusInFlight: Bool = MacApp.isInitialFocusJobInFlight,
+    isLockScreenFrontmost: @MainActor () -> Bool = {
+        !isUnitTest && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == lockScreenAppBundleId
+    },
+    shouldProbeDeadFocusedWindow: @MainActor (Window, Window) -> Bool = { currentFocused, nativeFocused in
+        nativeFocused.app.pid == currentFocused.app.pid ||
+            (currentFocused as? MacWindow)?.macApp.nsApp.isTerminated == true
+    },
+    isWindowDead: @MainActor (Window) async throws -> Bool = { window in
+        guard let macWindow = window as? MacWindow else { return false }
+        return try await macWindow.macApp.isWindowDead(macWindow.windowId, .cancellable)
+    },
+    garbageCollectDeadWindow: @MainActor (Window, Window) -> () = { deadWindow, observedNativeFocused in
+        deadWindow.lifeStatus = .dead
+        (deadWindow as? MacWindow)?.garbageCollect(
+            skipClosedWindowsCache: false,
+            observedNativeFocused: observedNativeFocused,
+        )
+    },
+) async throws {
+    if let nativeFocused,
+       !(nativeFocused.parent is MacosPopupWindowsContainer),
+       let nativeFocusedWorkspace = nativeFocused.visualWorkspace,
+       let currentFocused = globalFocus.windowOrNil,
+       nativeFocused.windowId != currentFocused.windowId,
+       nativeFocusedWorkspace != globalFocus.workspace,
+       !isLockScreenFrontmost(),
+       shouldProbeDeadFocusedWindow(currentFocused, nativeFocused)
+    {
+        let dead = try await isWindowDead(currentFocused)
+        try checkCancellation(.cancellable)
+        if dead,
+           !isLockScreenFrontmost(),
+           globalFocus.windowOrNil?.windowId == currentFocused.windowId,
+           let nativeFocusedWorkspaceAfter = nativeFocused.visualWorkspace,
+           nativeFocusedWorkspaceAfter != globalFocus.workspace,
+           !(nativeFocused.parent is MacosPopupWindowsContainer)
+        {
+            // Record macOS's fallback focus without adopting it into globalFocus so
+            // subsequent refresh sessions (before deadWindowFocus.nativeFocus() completes)
+            // don't jump to `nativeFocused`'s workspace, and so MacApp's
+            // `lastFocusedNativeWindowOpaqueId` reflects what macOS actually focused.
+            lastKnownNativeFocusedWindowId = nativeFocused.windowId
+            (nativeFocused.app as? MacApp)?.lastFocusedNativeWindowOpaqueId = nativeFocused.windowId
+            garbageCollectDeadWindow(currentFocused, nativeFocused)
+            return
+        }
+    }
+    updateFocusCache(nativeFocused, isInitialFocusInFlight: isInitialFocusInFlight)
 }

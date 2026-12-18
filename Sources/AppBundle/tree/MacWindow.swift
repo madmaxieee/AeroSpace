@@ -87,7 +87,7 @@ final class MacWindow: Window {
     // skipClosedWindowsCache is an optimization when it's definitely not necessary to cache closed window.
     //                        If you are unsure, it's better to pass `false`
     @MainActor
-    func garbageCollect(skipClosedWindowsCache: Bool) {
+    func garbageCollect(skipClosedWindowsCache: Bool, observedNativeFocused: Window? = nil) {
         if MacWindow.allWindowsMap.removeValue(forKey: windowId) == nil {
             return
         }
@@ -109,9 +109,13 @@ final class MacWindow: Window {
                         )
                     }
                     _ = setFocus(to: deadWindowFocus)
+                    let observedFocus = resolveObservedFocusBeforeWindowDestruction(
+                        globalFocus: focus,
+                        observedNativeFocused: observedNativeFocused,
+                    )
                     if mustNativeFocusAfterWindowDestruction(
-                        focusedAppPid: focus.windowOrNil?.app.pid,
-                        focusedWorkspace: focus.workspace,
+                        focusedAppPid: observedFocus.appPid,
+                        focusedWorkspace: observedFocus.workspace,
                         deadWindowAppPid: app.pid,
                         deadWindowWorkspace: deadWindowWorkspace,
                     ) {
@@ -350,4 +354,18 @@ func mustNativeFocusAfterWindowDestruction(
     // But do force it when macOS handed the focus to a window of the same app on another workspace,
     //   otherwise AeroSpace switches back to the dead window's workspace while macOS keeps the focus elsewhere.
     focusedAppPid != deadWindowAppPid || focusedWorkspace != deadWindowWorkspace
+}
+
+@MainActor
+func resolveObservedFocusBeforeWindowDestruction(
+    globalFocus: LiveFocus,
+    observedNativeFocused: Window?,
+) -> (appPid: pid_t?, workspace: Workspace) {
+    if let observedNativeFocused,
+       !(observedNativeFocused.parent is MacosPopupWindowsContainer),
+       let observedWorkspace = observedNativeFocused.visualWorkspace
+    {
+        return (observedNativeFocused.app.pid, observedWorkspace)
+    }
+    return (globalFocus.windowOrNil?.app.pid, globalFocus.workspace)
 }
