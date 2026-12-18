@@ -79,21 +79,12 @@ struct FocusCacheTest {
             },
             garbageCollectDeadWindow: { deadWindow, observedNativeFocused in
                 gcCalls.append((deadWindow.windowId, observedNativeFocused.windowId))
-                deadWindow.unbindFromParent()
-                let restoredFocus = workspaceA.toLiveFocus()
-                _ = setFocus(to: restoredFocus)
-                let observedFocus = resolveObservedFocusBeforeWindowDestruction(
-                    globalFocus: globalFocus,
+                restoreFocusAfterWindowDestruction(
+                    parent: deadWindow.unbindFromParent().parent,
+                    deadWindowId: deadWindow.windowId,
+                    deadWindowAppPid: deadWindow.app.pid,
                     observedNativeFocused: observedNativeFocused,
                 )
-                if mustNativeFocusAfterWindowDestruction(
-                    focusedAppPid: observedFocus.appPid,
-                    focusedWorkspace: observedFocus.workspace,
-                    deadWindowAppPid: deadWindow.app.pid,
-                    deadWindowWorkspace: workspaceA,
-                ) {
-                    restoredFocus.windowOrNil?.nativeFocus()
-                }
             },
         )
 
@@ -147,21 +138,12 @@ struct FocusCacheTest {
             isWindowDead: { $0.windowId == windowA.windowId },
             garbageCollectDeadWindow: { deadWindow, observedNativeFocused in
                 gcCalled = true
-                deadWindow.unbindFromParent()
-                let restoredFocus = workspaceA.toLiveFocus()
-                _ = setFocus(to: restoredFocus)
-                let observedFocus = resolveObservedFocusBeforeWindowDestruction(
-                    globalFocus: globalFocus,
+                restoreFocusAfterWindowDestruction(
+                    parent: deadWindow.unbindFromParent().parent,
+                    deadWindowId: deadWindow.windowId,
+                    deadWindowAppPid: deadWindow.app.pid,
                     observedNativeFocused: observedNativeFocused,
                 )
-                if mustNativeFocusAfterWindowDestruction(
-                    focusedAppPid: observedFocus.appPid,
-                    focusedWorkspace: observedFocus.workspace,
-                    deadWindowAppPid: deadWindow.app.pid,
-                    deadWindowWorkspace: workspaceA,
-                ) {
-                    restoredFocus.windowOrNil?.nativeFocus()
-                }
             },
         )
 
@@ -317,6 +299,180 @@ struct FocusCacheTest {
         assertFalse(gcCalled)
         assertEquals(globalFocus.windowOrNil?.windowId, windowB.windowId)
         assertEquals(globalFocus.workspace.name, "b")
+    }
+
+    @Test func testSyncFocusFromMacOsEmptyWorkspaceFallbackKeepsFocusOnDeadWindowWorkspace() async throws {
+        setUpWorkspacesForTests()
+        let workspaceA = Workspace.get(byName: "a")
+        let workspaceB = Workspace.get(byName: "b")
+        let kittyApp = TestPidApp(pid: 100)
+        var nativeFocusedIds: [OpaqueWindowId] = []
+        let windowA = TestPidWindow(id: 1, app: kittyApp, parent: workspaceA.rootTilingContainer) {
+            nativeFocusedIds.append(1)
+        }
+        let windowB = TestPidWindow(id: 2, app: kittyApp, parent: workspaceB.rootTilingContainer) {
+            nativeFocusedIds.append(2)
+        }
+
+        try await syncFocusFromMacOs(windowA)
+        try await syncFocusFromMacOs(
+            windowB,
+            isWindowDead: { $0.windowId == windowA.windowId },
+            garbageCollectDeadWindow: { deadWindow, observedNativeFocused in
+                restoreFocusAfterWindowDestruction(
+                    parent: deadWindow.unbindFromParent().parent,
+                    deadWindowId: deadWindow.windowId,
+                    deadWindowAppPid: deadWindow.app.pid,
+                    observedNativeFocused: observedNativeFocused,
+                )
+            },
+        )
+
+        assertEquals(globalFocus.windowOrNil?.windowId, nil)
+        assertEquals(globalFocus.workspace.name, "a")
+        assertEquals(nativeFocusedIds, [])
+
+        // Follow-up refresh still seeing windowB does not jump away from empty workspaceA.
+        updateFocusCache(windowB)
+        assertEquals(globalFocus.windowOrNil?.windowId, nil)
+        assertEquals(globalFocus.workspace.name, "a")
+    }
+
+    @Test func testSyncFocusFromMacOsReadsIsInitialFocusInFlightAfterDeadWindowProbe() async throws {
+        setUpWorkspacesForTests()
+        let workspaceA = Workspace.get(byName: "a")
+        let workspaceB = Workspace.get(byName: "b")
+        let kittyApp = TestPidApp(pid: 100)
+        let windowA = TestPidWindow(id: 1, app: kittyApp, parent: workspaceA.rootTilingContainer)
+        let windowB = TestPidWindow(id: 2, app: kittyApp, parent: workspaceB.rootTilingContainer)
+
+        try await syncFocusFromMacOs(windowA)
+        var inFlight = true
+        var events: [String] = []
+        try await syncFocusFromMacOs(
+            windowB,
+            isInitialFocusInFlight: {
+                events.append("isInitialFocusInFlight=\(inFlight)")
+                return inFlight
+            },
+            isWindowDead: { _ in
+                events.append("isWindowDead")
+                inFlight = false
+                return false
+            },
+        )
+
+        assertEquals(events, ["isWindowDead", "isInitialFocusInFlight=false"])
+        assertEquals(globalFocus.windowOrNil?.windowId, windowB.windowId)
+        assertEquals(globalFocus.workspace.name, "b")
+    }
+
+    @Test func testSyncFocusFromMacOsCancellationDuringProbeNeitherGcsNorAdopts() async {
+        setUpWorkspacesForTests()
+        let workspaceA = Workspace.get(byName: "a")
+        let workspaceB = Workspace.get(byName: "b")
+        let kittyApp = TestPidApp(pid: 100)
+        let windowA = TestPidWindow(id: 1, app: kittyApp, parent: workspaceA.rootTilingContainer)
+        let windowB = TestPidWindow(id: 2, app: kittyApp, parent: workspaceB.rootTilingContainer)
+
+        updateFocusCache(windowA)
+        var gcCalled = false
+        let (probeStarted, probeStartedCont) = AsyncStream.makeStream(of: Void.self)
+        let (releaseProbe, releaseProbeCont) = AsyncStream.makeStream(of: Void.self)
+
+        let task = Task.startUnstructured { @MainActor in
+            try await syncFocusFromMacOs(
+                windowB,
+                isWindowDead: { _ in
+                    probeStartedCont.yield()
+                    probeStartedCont.finish()
+                    for await _ in releaseProbe { break }
+                    return true
+                },
+                garbageCollectDeadWindow: { _, _ in gcCalled = true },
+            )
+        }
+
+        for await _ in probeStarted { break }
+        task.cancel()
+        releaseProbeCont.yield()
+        releaseProbeCont.finish()
+
+        do {
+            try await task.value
+            failExpectedActual("CancellationError", "no error thrown")
+        } catch is CancellationError {
+            // expected
+        } catch {
+            failExpectedActual("CancellationError", error)
+        }
+
+        assertFalse(gcCalled)
+        assertEquals(globalFocus.windowOrNil?.windowId, windowA.windowId)
+        assertEquals(globalFocus.workspace.name, "a")
+    }
+
+    @Test func testSyncFocusFromMacOsInteractionWithArmedNativeFocusReboundGuard() async throws {
+        setUpWorkspacesForTests()
+        let workspaceA = Workspace.get(byName: "a")
+        let workspaceB = Workspace.get(byName: "b")
+        let kittyApp = TestPidApp(pid: 100)
+        let textEditApp = TestPidApp(pid: 200)
+        var nativeFocusedIds: [OpaqueWindowId] = []
+        let windowD = TestPidWindow(id: 1, app: textEditApp, parent: workspaceA.rootTilingContainer) {
+            nativeFocusedIds.append(1)
+        }
+        let windowA = TestPidWindow(id: 2, app: kittyApp, parent: workspaceA.rootTilingContainer)
+        let windowB = TestPidWindow(id: 3, app: kittyApp, parent: workspaceB.rootTilingContainer)
+
+        // 1. Guard armed for windowA, and windowA is DEAD: syncFocusFromMacOs GCs windowA, clears guard, and restores windowD.
+        try await syncFocusFromMacOs(windowD)
+        try await syncFocusFromMacOs(windowA)
+        NativeFocusReboundGuard.shared.arm(
+            targetWindowId: windowA.windowId,
+            pid: kittyApp.pid,
+            knownWindowIds: [windowA.windowId, windowB.windowId],
+        )
+        try await syncFocusFromMacOs(
+            windowB,
+            isWindowDead: { $0.windowId == windowA.windowId },
+            garbageCollectDeadWindow: { deadWindow, observedNativeFocused in
+                NativeFocusReboundGuard.shared.clearIfTarget(deadWindow.windowId)
+                restoreFocusAfterWindowDestruction(
+                    parent: deadWindow.unbindFromParent().parent,
+                    deadWindowId: deadWindow.windowId,
+                    deadWindowAppPid: deadWindow.app.pid,
+                    observedNativeFocused: observedNativeFocused,
+                )
+            },
+        )
+        assertFalse(NativeFocusReboundGuard.shared.isPending(targetWindowId: windowA.windowId, pid: kittyApp.pid))
+        assertEquals(globalFocus.windowOrNil?.windowId, windowD.windowId)
+        assertEquals(globalFocus.workspace.name, "a")
+        assertEquals(nativeFocusedIds, [windowD.windowId])
+
+        // 2. Guard armed for windowA2, and windowA2 is ALIVE (genuine rebound): falls through to updateFocusCache and suppresses windowB.
+        setUpWorkspacesForTests()
+        let workspaceA2 = Workspace.get(byName: "a")
+        let workspaceB2 = Workspace.get(byName: "b")
+        let windowA2 = TestPidWindow(id: 10, app: kittyApp, parent: workspaceA2.rootTilingContainer)
+        let windowB2 = TestPidWindow(id: 11, app: kittyApp, parent: workspaceB2.rootTilingContainer)
+        try await syncFocusFromMacOs(windowA2)
+        NativeFocusReboundGuard.shared.arm(
+            targetWindowId: windowA2.windowId,
+            pid: kittyApp.pid,
+            knownWindowIds: [windowA2.windowId, windowB2.windowId],
+            maxReassertions: 0,
+        )
+        var gcCalled = false
+        try await syncFocusFromMacOs(
+            windowB2,
+            isWindowDead: { _ in false },
+            garbageCollectDeadWindow: { _, _ in gcCalled = true },
+        )
+        assertFalse(gcCalled)
+        assertEquals(globalFocus.windowOrNil?.windowId, windowA2.windowId)
+        assertEquals(globalFocus.workspace.name, "a")
     }
 }
 

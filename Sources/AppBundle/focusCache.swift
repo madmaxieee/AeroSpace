@@ -59,6 +59,7 @@ func applyFocusCacheObservation(
                     {
                         ClobberedMonitorWorkspaceTracker.shared.record(
                             fromWorkspaceName: oldFocus.workspace.name,
+                            fromWindowId: oldFocus.windowOrNil?.windowId,
                             toWorkspaceName: targetWorkspace.name,
                             fromMonitorTopLeft: oldFocus.workspace.workspaceMonitorInfo.rect.topLeftCorner,
                             toMonitorTopLeft: targetMonitor.rect.topLeftCorner,
@@ -82,7 +83,7 @@ func applyFocusCacheObservation(
 
 @MainActor func syncFocusFromMacOs(
     _ nativeFocused: Window?,
-    isInitialFocusInFlight: Bool = MacApp.isInitialFocusJobInFlight,
+    isInitialFocusInFlight: @MainActor () -> Bool = { MacApp.isInitialFocusJobInFlight },
     isLockScreenFrontmost: @MainActor () -> Bool = {
         !isUnitTest && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == lockScreenAppBundleId
     },
@@ -122,13 +123,15 @@ func applyFocusCacheObservation(
         {
             // Record macOS's fallback focus without adopting it into globalFocus so
             // subsequent refresh sessions (before deadWindowFocus.nativeFocus() completes)
-            // don't jump to `nativeFocused`'s workspace, and so MacApp's
-            // `lastFocusedNativeWindowOpaqueId` reflects what macOS actually focused.
+            // don't jump to `nativeFocused`'s workspace. Also update
+            // `lastFocusedNativeWindowOpaqueId` so single-monitor `shouldUseFastNativeFocus`
+            // does not take the fast `activateApp()` path when the restored fallback window
+            // shares the dead window's PID.
             lastKnownNativeFocusedWindowId = nativeFocused.windowId
             (nativeFocused.app as? MacApp)?.lastFocusedNativeWindowOpaqueId = nativeFocused.windowId
             garbageCollectDeadWindow(currentFocused, nativeFocused)
             return
         }
     }
-    updateFocusCache(nativeFocused, isInitialFocusInFlight: isInitialFocusInFlight)
+    updateFocusCache(nativeFocused, isInitialFocusInFlight: isInitialFocusInFlight())
 }

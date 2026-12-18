@@ -94,41 +94,12 @@ final class MacWindow: Window {
         NativeFocusReboundGuard.shared.clearIfTarget(windowId)
         if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
         let parent = unbindFromParent().parent
-        let deadWindowWorkspace = parent.nodeWorkspace
-        let focus = globalFocus
-        if let deadWindowWorkspace, deadWindowWorkspace == focus.workspace ||
-            deadWindowWorkspace == prevFocusedWorkspace && prevFocusedWorkspaceDate.distance(to: .now) < 1
-        {
-            switch parent.cases {
-                case .tilingContainer, .floatingWindowsContainer, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
-                    let deadWindowFocus = deadWindowWorkspace.toLiveFocus()
-                    if deadWindowWorkspace != focus.workspace {
-                        _ = restoreClobberedMonitorWorkspaceIfNeeded(
-                            fromWorkspace: deadWindowWorkspace,
-                            toWorkspace: focus.workspace,
-                        )
-                    }
-                    _ = setFocus(to: deadWindowFocus)
-                    let observedFocus = resolveObservedFocusBeforeWindowDestruction(
-                        globalFocus: focus,
-                        observedNativeFocused: observedNativeFocused,
-                    )
-                    if mustNativeFocusAfterWindowDestruction(
-                        focusedAppPid: observedFocus.appPid,
-                        focusedWorkspace: observedFocus.workspace,
-                        deadWindowAppPid: app.pid,
-                        deadWindowWorkspace: deadWindowWorkspace,
-                    ) {
-                        deadWindowFocus.windowOrNil?.nativeFocus()
-                    }
-                case .macosPopupWindowsContainer, // Don't switch back on popup destruction
-                     .workspace, // Workspace is invalid parent for windows
-                     .monitor, // Monitor is invalid parent for windows
-                     .workspacesContainer, // WorkspacesContainer is invalid parent for windows
-                     .macosMinimizedWindowsContainer: // Don't switch back on minimized windows destruction
-                    break
-            }
-        }
+        restoreFocusAfterWindowDestruction(
+            parent: parent,
+            deadWindowId: windowId,
+            deadWindowAppPid: app.pid,
+            observedNativeFocused: observedNativeFocused,
+        )
     }
 
     override func getTitle(_ cm: CancellationMode) async throws -> String { try await macApp.getAxTitle(windowId, cm) ?? "" }
@@ -334,6 +305,51 @@ extension WindowDetectedCallback {
                 return true
             case .command(let command):
                 return await command.run(.defaultEnv.withWindowId(window.windowId), .emptyStdin).exitCode.rawValue == 0
+        }
+    }
+}
+
+@MainActor
+func restoreFocusAfterWindowDestruction(
+    parent: NonLeafTreeNodeObject,
+    deadWindowId: OpaqueWindowId,
+    deadWindowAppPid: pid_t,
+    observedNativeFocused: Window? = nil,
+) {
+    let deadWindowWorkspace = parent.nodeWorkspace
+    let focus = globalFocus
+    if let deadWindowWorkspace, deadWindowWorkspace == focus.workspace ||
+        deadWindowWorkspace == prevFocusedWorkspace && prevFocusedWorkspaceDate.distance(to: .now) < 1
+    {
+        switch parent.cases {
+            case .tilingContainer, .floatingWindowsContainer, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
+                let deadWindowFocus = deadWindowWorkspace.toLiveFocus()
+                if deadWindowWorkspace != focus.workspace {
+                    _ = restoreClobberedMonitorWorkspaceIfNeeded(
+                        fromWorkspace: deadWindowWorkspace,
+                        fromWindowId: deadWindowId,
+                        toWorkspace: focus.workspace,
+                    )
+                }
+                _ = setFocus(to: deadWindowFocus)
+                let observedFocus = resolveObservedFocusBeforeWindowDestruction(
+                    globalFocus: focus,
+                    observedNativeFocused: observedNativeFocused,
+                )
+                if mustNativeFocusAfterWindowDestruction(
+                    focusedAppPid: observedFocus.appPid,
+                    focusedWorkspace: observedFocus.workspace,
+                    deadWindowAppPid: deadWindowAppPid,
+                    deadWindowWorkspace: deadWindowWorkspace,
+                ) {
+                    deadWindowFocus.windowOrNil?.nativeFocus()
+                }
+            case .macosPopupWindowsContainer, // Don't switch back on popup destruction
+                 .workspace, // Workspace is invalid parent for windows
+                 .monitor, // Monitor is invalid parent for windows
+                 .workspacesContainer, // WorkspacesContainer is invalid parent for windows
+                 .macosMinimizedWindowsContainer: // Don't switch back on minimized windows destruction
+                break
         }
     }
 }

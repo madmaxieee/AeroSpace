@@ -158,10 +158,10 @@ final class MacApp: AbstractApp {
     ) async throws -> Bool {
         if nsApp.isTerminated { return true }
         guard let thread else { return true }
-        guard let nativeWindowId = nativeWindowId(of: windowId) else { return true }
+        guard let nativeWindowId = nativeWindowId(of: windowId) else { return false }
         if frontmostAppBundleId == lockScreenAppBundleId { return false }
         return try await thread.runInLoop(cm) { [windows] _ in
-            guard let window = windows.threadGuarded[nativeWindowId] else { return true }
+            guard let window = windows.threadGuarded[nativeWindowId] else { return false }
             return switch window.ax.containingNativeWindowId() {
                 case .res(_?), .timeout: false
                 case .res(nil): true
