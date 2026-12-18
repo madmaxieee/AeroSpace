@@ -474,6 +474,93 @@ struct FocusCacheTest {
         assertEquals(globalFocus.windowOrNil?.windowId, windowA2.windowId)
         assertEquals(globalFocus.workspace.name, "a")
     }
+
+    @Test func testSyncFocusFromMacOsPreGcsSameWorkspaceCloseAndSuppressesDelayedCrossWorkspaceJump() async throws {
+        setUpWorkspacesForTests()
+        let workspaceA = Workspace.get(byName: "a")
+        let workspaceB = Workspace.get(byName: "b")
+        let kittyApp = TestPidApp(pid: 100)
+
+        var nativeFocusedIds: [OpaqueWindowId] = []
+        var armGuardCount = 0
+        let windowB = TestPidWindow(id: 3, app: kittyApp, parent: workspaceB.rootTilingContainer) {
+            nativeFocusedIds.append(3)
+        }
+        let targetWindowId = OpaqueWindowId(1)
+        let siblingBId = windowB.windowId
+        let windowA2 = TestPidWindow(
+            id: targetWindowId,
+            app: kittyApp,
+            parent: workspaceA.rootTilingContainer,
+            onNativeFocus: { nativeFocusedIds.append(1) },
+            onArmPostDestructionGuard: {
+                armGuardCount += 1
+                NativeFocusReboundGuard.shared.arm(
+                    targetWindowId: targetWindowId,
+                    pid: kittyApp.pid,
+                    knownWindowIds: [targetWindowId, siblingBId],
+                    reboundWindow: NativeFocusReboundGuard.defaultPostDestructionReboundWindow,
+                    initialGracePeriod: .zero,
+                    crossWorkspaceOnly: true,
+                )
+            },
+        )
+        let windowA = TestPidWindow(id: 2, app: kittyApp, parent: workspaceA.rootTilingContainer) {
+            nativeFocusedIds.append(2)
+        }
+
+        // 1. Alive same-workspace switch (A -> A2): probes because cross-workspace sibling B exists, sees A alive, adopts A2 without GC.
+        try await syncFocusFromMacOs(windowA, isMultiMonitor: true)
+        var probeCalled = false
+        var gcCalled = false
+        try await syncFocusFromMacOs(
+            windowA2,
+            isMultiMonitor: true,
+            isWindowDead: { _ in
+                probeCalled = true
+                return false
+            },
+            garbageCollectDeadWindow: { _, _ in gcCalled = true },
+        )
+        assertTrue(probeCalled)
+        assertFalse(gcCalled)
+        assertEquals(globalFocus.windowOrNil?.windowId, windowA2.windowId)
+        assertEquals(globalFocus.workspace.name, "a")
+
+        // 2. Native close of A triggers 2-phase kitty transition: macOS focuses A2 first, then jumps to B ~280ms later.
+        try await syncFocusFromMacOs(windowA, isMultiMonitor: true)
+        nativeFocusedIds.removeAll()
+        armGuardCount = 0
+
+        try await syncFocusFromMacOs(
+            windowA2,
+            isMultiMonitor: true,
+            isWindowDead: { $0.windowId == windowA.windowId },
+            garbageCollectDeadWindow: { deadWindow, observedNativeFocused in
+                restoreFocusAfterWindowDestruction(
+                    parent: deadWindow.unbindFromParent().parent,
+                    deadWindowId: deadWindow.windowId,
+                    deadWindowAppPid: deadWindow.app.pid,
+                    observedNativeFocused: observedNativeFocused,
+                    isMultiMonitor: true,
+                )
+            },
+        )
+        assertEquals(globalFocus.windowOrNil?.windowId, windowA2.windowId)
+        assertEquals(globalFocus.workspace.name, "a")
+        assertEquals(nativeFocusedIds, [])
+        assertEquals(armGuardCount, 1)
+        assertTrue(NativeFocusReboundGuard.shared.isPending(targetWindowId: windowA2.windowId, pid: kittyApp.pid))
+
+        // Delayed cross-workspace rebound to B is suppressed by the armed passive cross-workspace guard.
+        try await syncFocusFromMacOs(
+            windowB,
+            isMultiMonitor: true,
+            isWindowDead: { _ in false },
+        )
+        assertEquals(globalFocus.windowOrNil?.windowId, windowA2.windowId)
+        assertEquals(globalFocus.workspace.name, "a")
+    }
 }
 
 private final class TestPidApp: AbstractApp {
@@ -492,6 +579,7 @@ private final class TestPidApp: AbstractApp {
 
 private final class TestPidWindow: Window {
     private let onNativeFocus: @MainActor () -> ()
+    private let onArmPostDestructionGuard: @MainActor () -> ()
 
     @MainActor
     init(
@@ -499,13 +587,20 @@ private final class TestPidWindow: Window {
         app: TestPidApp,
         parent: NonLeafTreeNodeObject,
         onNativeFocus: @escaping @MainActor () -> () = {},
+        onArmPostDestructionGuard: @escaping @MainActor () -> () = {},
     ) {
         self.onNativeFocus = onNativeFocus
+        self.onArmPostDestructionGuard = onArmPostDestructionGuard
         super.init(id: id, app, lastFloatingSize: nil, parent: parent, adaptiveWeight: 1, index: INDEX_BIND_LAST)
     }
 
     @MainActor
     override func nativeFocus() {
         onNativeFocus()
+    }
+
+    @MainActor
+    override func armPostDestructionReboundGuard() {
+        onArmPostDestructionGuard()
     }
 }

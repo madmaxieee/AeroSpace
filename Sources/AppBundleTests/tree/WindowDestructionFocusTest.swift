@@ -60,6 +60,7 @@ struct WindowDestructionFocusTest {
         tracker.record(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             fromMonitorTopLeft: mon1,
             toMonitorTopLeft: mon2,
@@ -71,6 +72,7 @@ struct WindowDestructionFocusTest {
             tracker.consumeIfMatching(
                 fromWorkspaceName: "5",
                 fromWindowId: winA,
+                fromAppPid: 100,
                 toWorkspaceName: "8",
                 currentMonitorTopLeft: mon2,
                 currentVisibleWorkspaceName: "8",
@@ -82,6 +84,7 @@ struct WindowDestructionFocusTest {
         assertNil(tracker.consumeIfMatching(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             currentMonitorTopLeft: mon2,
             currentVisibleWorkspaceName: "8",
@@ -100,6 +103,7 @@ struct WindowDestructionFocusTest {
         tracker.record(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             fromMonitorTopLeft: mon1,
             toMonitorTopLeft: mon1,
@@ -109,6 +113,7 @@ struct WindowDestructionFocusTest {
         assertNil(tracker.consumeIfMatching(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             currentMonitorTopLeft: mon1,
             currentVisibleWorkspaceName: "8",
@@ -119,6 +124,7 @@ struct WindowDestructionFocusTest {
         tracker.record(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             fromMonitorTopLeft: mon1,
             toMonitorTopLeft: mon2,
@@ -128,6 +134,7 @@ struct WindowDestructionFocusTest {
         assertNil(tracker.consumeIfMatching(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             currentMonitorTopLeft: mon2,
             currentVisibleWorkspaceName: "8",
@@ -138,6 +145,7 @@ struct WindowDestructionFocusTest {
         tracker.record(
             fromWorkspaceName: "5",
             fromWindowId: nil,
+            fromAppPid: nil,
             toWorkspaceName: "8",
             fromMonitorTopLeft: mon1,
             toMonitorTopLeft: mon2,
@@ -147,6 +155,7 @@ struct WindowDestructionFocusTest {
         assertNil(tracker.consumeIfMatching(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             currentMonitorTopLeft: mon2,
             currentVisibleWorkspaceName: "8",
@@ -166,6 +175,7 @@ struct WindowDestructionFocusTest {
         tracker.record(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             fromMonitorTopLeft: mon1,
             toMonitorTopLeft: mon2,
@@ -175,6 +185,7 @@ struct WindowDestructionFocusTest {
         assertNil(tracker.consumeIfMatching(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             currentMonitorTopLeft: mon2,
             currentVisibleWorkspaceName: "8",
@@ -185,6 +196,7 @@ struct WindowDestructionFocusTest {
         tracker.record(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             fromMonitorTopLeft: mon1,
             toMonitorTopLeft: mon2,
@@ -194,16 +206,18 @@ struct WindowDestructionFocusTest {
         assertNil(tracker.consumeIfMatching(
             fromWorkspaceName: "6",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             currentMonitorTopLeft: mon2,
             currentVisibleWorkspaceName: "8",
             now: t0 + .milliseconds(100),
         ))
 
-        // Mismatched source window (unrelated background window closing on ws 5 after deliberate jump)
+        // Mismatched source window and PID (unrelated background window closing on ws 5 after deliberate jump)
         tracker.record(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             fromMonitorTopLeft: mon1,
             toMonitorTopLeft: mon2,
@@ -213,6 +227,7 @@ struct WindowDestructionFocusTest {
         assertNil(tracker.consumeIfMatching(
             fromWorkspaceName: "5",
             fromWindowId: winOther,
+            fromAppPid: 200,
             toWorkspaceName: "8",
             currentMonitorTopLeft: mon2,
             currentVisibleWorkspaceName: "8",
@@ -223,6 +238,7 @@ struct WindowDestructionFocusTest {
         tracker.record(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             fromMonitorTopLeft: mon1,
             toMonitorTopLeft: mon2,
@@ -232,6 +248,7 @@ struct WindowDestructionFocusTest {
         assertNil(tracker.consumeIfMatching(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             currentMonitorTopLeft: mon2,
             currentVisibleWorkspaceName: "9",
@@ -242,6 +259,7 @@ struct WindowDestructionFocusTest {
         tracker.record(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             fromMonitorTopLeft: mon1,
             toMonitorTopLeft: mon2,
@@ -252,6 +270,7 @@ struct WindowDestructionFocusTest {
         assertNil(tracker.consumeIfMatching(
             fromWorkspaceName: "5",
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: "8",
             currentMonitorTopLeft: mon2,
             currentVisibleWorkspaceName: "8",
@@ -272,24 +291,36 @@ struct WindowDestructionFocusTest {
         ClobberedMonitorWorkspaceTracker.shared.record(
             fromWorkspaceName: ws5.name,
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: ws8.name,
             fromMonitorTopLeft: Point(x: -1920, y: 0),
             toMonitorTopLeft: mainMonitorInfo.rect.topLeftCorner,
             prevVisibleWorkspaceName: ws7.name,
         )
-        assertFalse(restoreClobberedMonitorWorkspaceIfNeeded(fromWorkspace: ws5, fromWindowId: winOther, toWorkspace: ws8))
+        assertFalse(restoreClobberedMonitorWorkspaceIfNeeded(
+            fromWorkspace: ws5,
+            fromWindowId: winOther,
+            fromAppPid: 200,
+            toWorkspace: ws8,
+        ))
         assertEquals(mainMonitorInfo.visibleWorkspace.name, "8")
 
         ClobberedMonitorWorkspaceTracker.shared.record(
             fromWorkspaceName: ws5.name,
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: ws8.name,
             fromMonitorTopLeft: Point(x: -1920, y: 0),
             toMonitorTopLeft: mainMonitorInfo.rect.topLeftCorner,
             prevVisibleWorkspaceName: ws7.name,
         )
 
-        assertTrue(restoreClobberedMonitorWorkspaceIfNeeded(fromWorkspace: ws5, fromWindowId: winA, toWorkspace: ws8))
+        assertTrue(restoreClobberedMonitorWorkspaceIfNeeded(
+            fromWorkspace: ws5,
+            fromWindowId: winA,
+            fromAppPid: 100,
+            toWorkspace: ws8,
+        ))
         assertEquals(mainMonitorInfo.visibleWorkspace.name, "7")
     }
 
@@ -304,6 +335,7 @@ struct WindowDestructionFocusTest {
         ClobberedMonitorWorkspaceTracker.shared.record(
             fromWorkspaceName: ws5.name,
             fromWindowId: winA,
+            fromAppPid: 100,
             toWorkspaceName: ws8.name,
             fromMonitorTopLeft: Point(x: -1920, y: 0),
             toMonitorTopLeft: mainMonitorInfo.rect.topLeftCorner,
@@ -311,7 +343,12 @@ struct WindowDestructionFocusTest {
         )
 
         assertTrue(ws9.focusWorkspace())
-        assertFalse(restoreClobberedMonitorWorkspaceIfNeeded(fromWorkspace: ws5, fromWindowId: winA, toWorkspace: ws8))
+        assertFalse(restoreClobberedMonitorWorkspaceIfNeeded(
+            fromWorkspace: ws5,
+            fromWindowId: winA,
+            fromAppPid: 100,
+            toWorkspace: ws8,
+        ))
         assertEquals(mainMonitorInfo.visibleWorkspace.name, "9")
     }
 
@@ -404,6 +441,7 @@ struct WindowDestructionFocusTest {
         ClobberedMonitorWorkspaceTracker.shared.record(
             fromWorkspaceName: ws5.name,
             fromWindowId: dead.windowId,
+            fromAppPid: dead.app.pid,
             toWorkspaceName: ws8.name,
             fromMonitorTopLeft: Point(x: -1920, y: 0),
             toMonitorTopLeft: mainMonitorInfo.rect.topLeftCorner,
@@ -470,5 +508,191 @@ struct WindowDestructionFocusTest {
         assertEquals(globalFocus.windowOrNil?.windowId, nil)
         assertEquals(globalFocus.workspace.name, "a")
         assertEquals(TestApp.shared.focusedWindow?.windowId, nil)
+    }
+
+    @Test func testClobberedMonitorWorkspaceTrackerMatchesSamePidSiblingOnSameWorkspace() {
+        var tracker = ClobberedMonitorWorkspaceTracker()
+        let t0 = ContinuousClock.now
+        let mon1 = Point(x: 0, y: 0)
+        let mon2 = Point(x: 1920, y: 0)
+        let winA2 = OpaqueWindowId(1)
+        let winDeadA = OpaqueWindowId(2)
+
+        tracker.record(
+            fromWorkspaceName: "5",
+            fromWindowId: winA2,
+            fromAppPid: 100,
+            toWorkspaceName: "8",
+            fromMonitorTopLeft: mon1,
+            toMonitorTopLeft: mon2,
+            prevVisibleWorkspaceName: "7",
+            now: t0,
+        )
+        assertNil(tracker.consumeIfMatching(
+            fromWorkspaceName: "5",
+            fromWindowId: winDeadA,
+            fromAppPid: 200,
+            toWorkspaceName: "8",
+            currentMonitorTopLeft: mon2,
+            currentVisibleWorkspaceName: "8",
+            now: t0 + .milliseconds(100),
+        ))
+
+        tracker.record(
+            fromWorkspaceName: "5",
+            fromWindowId: winA2,
+            fromAppPid: 100,
+            toWorkspaceName: "8",
+            fromMonitorTopLeft: mon1,
+            toMonitorTopLeft: mon2,
+            prevVisibleWorkspaceName: "7",
+            now: t0,
+        )
+        assertEquals(
+            tracker.consumeIfMatching(
+                fromWorkspaceName: "5",
+                fromWindowId: winDeadA,
+                fromAppPid: 100,
+                toWorkspaceName: "8",
+                currentMonitorTopLeft: mon2,
+                currentVisibleWorkspaceName: "8",
+                now: t0 + .milliseconds(100),
+            ),
+            "7",
+        )
+    }
+
+    @Test func testMustNativeFocusWhenSamePidFocusedWindowDiffersFromMruFallback() {
+        let wsA = Workspace.get(byName: "a")
+        let winA2 = OpaqueWindowId(1)
+        let winD = OpaqueWindowId(2)
+
+        assertTrue(mustNativeFocusAfterWindowDestruction(
+            focusedAppPid: 100,
+            focusedWorkspace: wsA,
+            deadWindowAppPid: 100,
+            deadWindowWorkspace: wsA,
+            observedNativeFocusedWindowId: winA2,
+            restoredWindowId: winD,
+        ))
+        assertFalse(mustNativeFocusAfterWindowDestruction(
+            focusedAppPid: 100,
+            focusedWorkspace: wsA,
+            deadWindowAppPid: 100,
+            deadWindowWorkspace: wsA,
+            observedNativeFocusedWindowId: winA2,
+            restoredWindowId: winA2,
+        ))
+        assertFalse(mustNativeFocusAfterWindowDestruction(
+            focusedAppPid: 100,
+            focusedWorkspace: wsA,
+            deadWindowAppPid: 100,
+            deadWindowWorkspace: wsA,
+            observedNativeFocusedWindowId: nil,
+            restoredWindowId: nil,
+        ))
+    }
+
+    @Test func testRestoreFocusAfterWindowDestructionArmsPassiveGuardForCrossWorkspaceSamePid() {
+        let app = DestructionSpyApp(pid: 100)
+
+        // Single monitor: must NOT arm the post-destruction passive rebound guard.
+        do {
+            setUpWorkspacesForTests()
+            let wsA = Workspace.get(byName: "a")
+            let wsB = Workspace.get(byName: "b")
+            let fallbackA2 = DestructionSpyWindow(id: 1, app: app, parent: wsA.rootTilingContainer)
+            let deadA = DestructionSpyWindow(id: 2, app: app, parent: wsA.rootTilingContainer)
+            _ = DestructionSpyWindow(id: 3, app: app, parent: wsB.rootTilingContainer)
+            assertTrue(fallbackA2.focusWindow())
+            assertTrue(deadA.focusWindow())
+
+            let parent = deadA.unbindFromParent().parent
+            restoreFocusAfterWindowDestruction(
+                parent: parent,
+                deadWindowId: deadA.windowId,
+                deadWindowAppPid: deadA.app.pid,
+                observedNativeFocused: fallbackA2,
+                isMultiMonitor: false,
+            )
+            assertEquals(fallbackA2.nativeFocusCount, 0)
+            assertEquals(fallbackA2.armGuardCount, 0)
+        }
+
+        // Multi-monitor with same-PID sibling on another workspace: must arm passive guard without calling nativeFocus().
+        do {
+            setUpWorkspacesForTests()
+            let wsA = Workspace.get(byName: "a")
+            let wsB = Workspace.get(byName: "b")
+            let fallbackA2 = DestructionSpyWindow(id: 11, app: app, parent: wsA.rootTilingContainer)
+            let deadA = DestructionSpyWindow(id: 12, app: app, parent: wsA.rootTilingContainer)
+            _ = DestructionSpyWindow(id: 13, app: app, parent: wsB.rootTilingContainer)
+            assertTrue(fallbackA2.focusWindow())
+            assertTrue(deadA.focusWindow())
+
+            let parent = deadA.unbindFromParent().parent
+            restoreFocusAfterWindowDestruction(
+                parent: parent,
+                deadWindowId: deadA.windowId,
+                deadWindowAppPid: deadA.app.pid,
+                observedNativeFocused: fallbackA2,
+                isMultiMonitor: true,
+            )
+            assertEquals(fallbackA2.nativeFocusCount, 0)
+            assertEquals(fallbackA2.armGuardCount, 1)
+        }
+
+        // Multi-monitor without any cross-workspace sibling of that PID: must NOT arm passive guard.
+        do {
+            setUpWorkspacesForTests()
+            let wsA = Workspace.get(byName: "a")
+            let fallbackA2 = DestructionSpyWindow(id: 21, app: app, parent: wsA.rootTilingContainer)
+            let deadA = DestructionSpyWindow(id: 22, app: app, parent: wsA.rootTilingContainer)
+            assertTrue(fallbackA2.focusWindow())
+            assertTrue(deadA.focusWindow())
+
+            let parent = deadA.unbindFromParent().parent
+            restoreFocusAfterWindowDestruction(
+                parent: parent,
+                deadWindowId: deadA.windowId,
+                deadWindowAppPid: deadA.app.pid,
+                observedNativeFocused: fallbackA2,
+                isMultiMonitor: true,
+            )
+            assertEquals(fallbackA2.nativeFocusCount, 0)
+            assertEquals(fallbackA2.armGuardCount, 0)
+        }
+    }
+}
+
+private final class DestructionSpyApp: AbstractApp {
+    let pid: Int32
+    let rawAppBundleId: String? = "bobko.AeroSpace.destruction-spy-app"
+    let name: String? = "DestructionSpyApp"
+    let execPath: String? = nil
+    let bundlePath: String? = nil
+
+    init(pid: Int32) {
+        self.pid = pid
+    }
+
+    @MainActor func getFocusedWindow(_ cm: CancellationMode) -> Window? { nil }
+}
+
+private final class DestructionSpyWindow: Window {
+    var nativeFocusCount = 0
+    var armGuardCount = 0
+
+    @MainActor
+    init(id: OpaqueWindowId, app: DestructionSpyApp, parent: NonLeafTreeNodeObject) {
+        super.init(id: id, app, lastFloatingSize: nil, parent: parent, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+    }
+
+    @MainActor override func nativeFocus() {
+        nativeFocusCount += 1
+    }
+
+    @MainActor override func armPostDestructionReboundGuard() {
+        armGuardCount += 1
     }
 }

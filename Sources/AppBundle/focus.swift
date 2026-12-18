@@ -62,6 +62,7 @@ struct ClobberedMonitorWorkspaceTracker: Sendable {
     private struct Pending: Equatable, Sendable {
         let fromWorkspaceName: String
         let fromWindowId: OpaqueWindowId
+        let fromAppPid: pid_t
         let toWorkspaceName: String
         let monitorTopLeftCorner: Point
         let prevVisibleWorkspaceName: String
@@ -73,6 +74,7 @@ struct ClobberedMonitorWorkspaceTracker: Sendable {
     mutating func record(
         fromWorkspaceName: String,
         fromWindowId: OpaqueWindowId?,
+        fromAppPid: pid_t?,
         toWorkspaceName: String,
         fromMonitorTopLeft: Point,
         toMonitorTopLeft: Point,
@@ -80,6 +82,7 @@ struct ClobberedMonitorWorkspaceTracker: Sendable {
         now: ContinuousClock.Instant = .now,
     ) {
         guard let fromWindowId,
+              let fromAppPid,
               fromWorkspaceName != toWorkspaceName,
               fromMonitorTopLeft != toMonitorTopLeft,
               prevVisibleWorkspaceName != toWorkspaceName
@@ -90,6 +93,7 @@ struct ClobberedMonitorWorkspaceTracker: Sendable {
         pending = Pending(
             fromWorkspaceName: fromWorkspaceName,
             fromWindowId: fromWindowId,
+            fromAppPid: fromAppPid,
             toWorkspaceName: toWorkspaceName,
             monitorTopLeftCorner: toMonitorTopLeft,
             prevVisibleWorkspaceName: prevVisibleWorkspaceName,
@@ -104,6 +108,7 @@ struct ClobberedMonitorWorkspaceTracker: Sendable {
     mutating func consumeIfMatching(
         fromWorkspaceName: String,
         fromWindowId: OpaqueWindowId,
+        fromAppPid: pid_t,
         toWorkspaceName: String,
         currentMonitorTopLeft: Point,
         currentVisibleWorkspaceName: String,
@@ -112,7 +117,7 @@ struct ClobberedMonitorWorkspaceTracker: Sendable {
         guard let current = pending else { return nil }
         pending = nil
         guard current.fromWorkspaceName == fromWorkspaceName,
-              current.fromWindowId == fromWindowId,
+              current.fromWindowId == fromWindowId || current.fromAppPid == fromAppPid,
               current.toWorkspaceName == toWorkspaceName,
               current.monitorTopLeftCorner == currentMonitorTopLeft,
               current.prevVisibleWorkspaceName != currentVisibleWorkspaceName,
@@ -126,6 +131,7 @@ struct ClobberedMonitorWorkspaceTracker: Sendable {
 @MainActor func restoreClobberedMonitorWorkspaceIfNeeded(
     fromWorkspace: Workspace,
     fromWindowId: OpaqueWindowId,
+    fromAppPid: pid_t,
     toWorkspace: Workspace,
     now: ContinuousClock.Instant = .now,
 ) -> Bool {
@@ -133,6 +139,7 @@ struct ClobberedMonitorWorkspaceTracker: Sendable {
     guard let prevVisibleWorkspaceName = ClobberedMonitorWorkspaceTracker.shared.consumeIfMatching(
         fromWorkspaceName: fromWorkspace.name,
         fromWindowId: fromWindowId,
+        fromAppPid: fromAppPid,
         toWorkspaceName: toWorkspace.name,
         currentMonitorTopLeft: targetMonitor.rect.topLeftCorner,
         currentVisibleWorkspaceName: targetMonitor.visibleWorkspace.name,

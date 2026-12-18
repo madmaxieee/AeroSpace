@@ -169,7 +169,10 @@ final class MacApp: AbstractApp {
         }
     }
 
-    @MainActor func nativeFocus(_ windowId: OpaqueWindowId) {
+    @MainActor func nativeFocus(
+        _ windowId: OpaqueWindowId,
+        reboundWindow: Duration = NativeFocusReboundGuard.defaultReboundWindow,
+    ) {
         if serverArgs.isReadOnly { return }
         MacApp.focusJob?.cancel()
         MacApp.initialFocusJobInFlightLock = nil
@@ -217,11 +220,32 @@ final class MacApp: AbstractApp {
                         targetWindowId: windowId,
                         pid: pid,
                         knownWindowIds: knownWindowIds,
+                        reboundWindow: reboundWindow,
                     )
                     scheduleFocusVerification(for: windowId)
                 }
             }
         }
+    }
+
+    @MainActor func armPostDestructionReboundGuard(for windowId: OpaqueWindowId) {
+        if serverArgs.isReadOnly { return }
+        let isMultiMonitor = globalUnsortedMonitorInfos.count > 1
+        guard shouldArmNativeFocusReboundGuard(isMultiMonitor: isMultiMonitor, windowsCount: windowsCount) else { return }
+        MacApp.focusVerificationTask?.cancel()
+        MacApp.focusVerificationTask = nil
+        let knownWindowIds: Set<OpaqueWindowId>? = windowsCount > 0
+            ? MacWindow.allWindows.filter { $0.app.pid == pid }.map(\.windowId).toSet()
+            : nil
+        NativeFocusReboundGuard.shared.arm(
+            targetWindowId: windowId,
+            pid: pid,
+            knownWindowIds: knownWindowIds,
+            reboundWindow: NativeFocusReboundGuard.defaultPostDestructionReboundWindow,
+            initialGracePeriod: .zero,
+            crossWorkspaceOnly: true,
+        )
+        scheduleFocusVerification(for: windowId)
     }
 
     @MainActor func reassertWindowFocus(_ windowId: OpaqueWindowId) {
@@ -261,6 +285,8 @@ final class MacApp: AbstractApp {
                 {
                     let landedOpaqueId = self.opaqueWindowId(of: landedNativeId)
                     let isPopup = landedOpaqueId.flatMap { Window.get(byId: $0)?.parent is MacosPopupWindowsContainer } == true
+                    let isSameWorkspace = landedOpaqueId.flatMap { Window.get(byId: $0)?.visualWorkspace } ==
+                        Window.get(byId: windowId)?.visualWorkspace
                     if !isPopup,
                        NativeFocusReboundGuard.shared.consumeReassertionIfPending(
                            targetWindowId: windowId,
@@ -269,6 +295,7 @@ final class MacApp: AbstractApp {
                            globalFocusedWindowId: globalFocus.windowOrNil?.windowId,
                            isTargetWindowAliveAndVisible: NativeFocusReboundGuard.isTargetWindowAliveAndVisible,
                            isMouseButtonDown: NativeFocusReboundGuard.isAnyMouseButtonDown,
+                           isObservedWindowOnSameWorkspaceAsTarget: isSameWorkspace,
                        )
                     {
                         self.reassertWindowFocus(windowId)

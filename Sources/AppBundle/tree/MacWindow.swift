@@ -114,6 +114,10 @@ final class MacWindow: Window {
         macApp.nativeFocus(windowId)
     }
 
+    @MainActor override func armPostDestructionReboundGuard() {
+        macApp.armPostDestructionReboundGuard(for: windowId)
+    }
+
     override func closeAxWindow() {
         garbageCollect(skipClosedWindowsCache: true)
         macApp.closeAndUnregisterAxWindow(windowId)
@@ -315,6 +319,7 @@ func restoreFocusAfterWindowDestruction(
     deadWindowId: OpaqueWindowId,
     deadWindowAppPid: pid_t,
     observedNativeFocused: Window? = nil,
+    isMultiMonitor: Bool = globalUnsortedMonitorInfos.count > 1,
 ) {
     let deadWindowWorkspace = parent.nodeWorkspace
     let focus = globalFocus
@@ -328,6 +333,7 @@ func restoreFocusAfterWindowDestruction(
                     _ = restoreClobberedMonitorWorkspaceIfNeeded(
                         fromWorkspace: deadWindowWorkspace,
                         fromWindowId: deadWindowId,
+                        fromAppPid: deadWindowAppPid,
                         toWorkspace: focus.workspace,
                     )
                 }
@@ -336,13 +342,33 @@ func restoreFocusAfterWindowDestruction(
                     globalFocus: focus,
                     observedNativeFocused: observedNativeFocused,
                 )
+                let observedNativeWindowId = observedNativeFocused?
+                    .takeIf { !($0.parent is MacosPopupWindowsContainer) && $0.visualWorkspace != nil }?
+                    .windowId
                 if mustNativeFocusAfterWindowDestruction(
                     focusedAppPid: observedFocus.appPid,
                     focusedWorkspace: observedFocus.workspace,
                     deadWindowAppPid: deadWindowAppPid,
                     deadWindowWorkspace: deadWindowWorkspace,
+                    observedNativeFocusedWindowId: observedNativeWindowId,
+                    restoredWindowId: deadWindowFocus.windowOrNil?.windowId,
                 ) {
-                    deadWindowFocus.windowOrNil?.nativeFocus()
+                    if let target = deadWindowFocus.windowOrNil {
+                        if let macTarget = target as? MacWindow, macTarget.app.pid == deadWindowAppPid {
+                            macTarget.macApp.nativeFocus(
+                                macTarget.windowId,
+                                reboundWindow: NativeFocusReboundGuard.defaultPostDestructionReboundWindow,
+                            )
+                        } else {
+                            target.nativeFocus()
+                        }
+                    }
+                } else if isMultiMonitor,
+                          let target = deadWindowFocus.windowOrNil,
+                          target.app.pid == deadWindowAppPid,
+                          hasSamePidWindowOnAnotherWorkspace(pid: deadWindowAppPid, excludingWorkspace: deadWindowWorkspace)
+                {
+                    target.armPostDestructionReboundGuard()
                 }
             case .macosPopupWindowsContainer, // Don't switch back on popup destruction
                  .workspace, // Workspace is invalid parent for windows
@@ -362,14 +388,22 @@ func mustNativeFocusAfterWindowDestruction(
     focusedWorkspace: Workspace,
     deadWindowAppPid: pid_t,
     deadWindowWorkspace: Workspace,
+    observedNativeFocusedWindowId: OpaqueWindowId? = nil,
+    restoredWindowId: OpaqueWindowId? = nil,
 ) -> Bool {
+    if let observedNativeFocusedWindowId,
+       let restoredWindowId,
+       observedNativeFocusedWindowId != restoredWindowId
+    {
+        return true
+    }
     // Force focus to fix macOS annoyance with focused apps without windows.
     //   https://github.com/nikitabobko/AeroSpace/issues/65
     // Don't force focus while the same app stays focused on the dead window's workspace, it would close
     //   the app's own transient windows. "Apple Reminders popup" bug: https://github.com/nikitabobko/AeroSpace/issues/201
     // But do force it when macOS handed the focus to a window of the same app on another workspace,
     //   otherwise AeroSpace switches back to the dead window's workspace while macOS keeps the focus elsewhere.
-    focusedAppPid != deadWindowAppPid || focusedWorkspace != deadWindowWorkspace
+    return focusedAppPid != deadWindowAppPid || focusedWorkspace != deadWindowWorkspace
 }
 
 @MainActor

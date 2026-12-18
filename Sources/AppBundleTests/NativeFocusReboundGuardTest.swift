@@ -610,4 +610,97 @@ struct NativeFocusReboundGuardTest {
         assertEquals(adopted, 1)
         assertEquals(reasserted, [windowB])
     }
+
+    @Test func testCrossWorkspaceOnlyPassiveGuardSuppressesCrossWorkspaceAndAdoptsSameWorkspace() {
+        let t0 = ContinuousClock.now
+        let windowA2 = OpaqueWindowId(1)
+        let windowA3 = OpaqueWindowId(2)
+        let windowB = OpaqueWindowId(3)
+
+        var guardState = NativeFocusReboundGuard()
+        guardState.arm(
+            targetWindowId: windowA2,
+            pid: 100,
+            knownWindowIds: [windowA2, windowA3, windowB],
+            now: t0,
+            reboundWindow: NativeFocusReboundGuard.defaultPostDestructionReboundWindow,
+            initialGracePeriod: .zero,
+            crossWorkspaceOnly: true,
+        )
+
+        // Delayed cross-workspace jump (~300ms) is suppressed and reasserted within the 500ms window.
+        let crossWorkspaceRebound = guardState.observeNativeFocus(
+            nativeFocusedWindowId: windowB,
+            nativeFocusedPid: 100,
+            lastKnownNativeFocusedWindowId: windowA2,
+            globalFocusedWindowId: windowA2,
+            isTargetWindowAliveAndVisible: { _ in true },
+            isMouseButtonDown: false,
+            isObservedWindowOnSameWorkspaceAsTarget: false,
+            now: t0 + .milliseconds(300),
+        )
+        assertEquals(crossWorkspaceRebound, .suppressAndReassert(targetWindowId: windowA2))
+
+        // Observing target again keeps the passive guard armed until deadline.
+        let backOnTarget = guardState.observeNativeFocus(
+            nativeFocusedWindowId: windowA2,
+            nativeFocusedPid: 100,
+            lastKnownNativeFocusedWindowId: windowA2,
+            globalFocusedWindowId: windowA2,
+            isTargetWindowAliveAndVisible: { _ in true },
+            isMouseButtonDown: false,
+            isObservedWindowOnSameWorkspaceAsTarget: true,
+            now: t0 + .milliseconds(320),
+        )
+        assertEquals(backOnTarget, .adoptNormally)
+        assertTrue(guardState.isPending(targetWindowId: windowA2, pid: 100, now: t0 + .milliseconds(320)))
+
+        // Verification check seeing a cross-workspace sibling also reasserts.
+        assertTrue(guardState.consumeReassertionIfPending(
+            targetWindowId: windowA2,
+            pid: 100,
+            observedSiblingWindowId: windowB,
+            globalFocusedWindowId: windowA2,
+            isTargetWindowAliveAndVisible: { _ in true },
+            isMouseButtonDown: false,
+            isObservedWindowOnSameWorkspaceAsTarget: false,
+            now: t0 + .milliseconds(380),
+        ))
+
+        // Intentional switch to a same-workspace sibling clears the guard and adopts normally.
+        let sameWorkspaceSwitch = guardState.observeNativeFocus(
+            nativeFocusedWindowId: windowA3,
+            nativeFocusedPid: 100,
+            lastKnownNativeFocusedWindowId: windowA2,
+            globalFocusedWindowId: windowA2,
+            isTargetWindowAliveAndVisible: { _ in true },
+            isMouseButtonDown: false,
+            isObservedWindowOnSameWorkspaceAsTarget: true,
+            now: t0 + .milliseconds(410),
+        )
+        assertEquals(sameWorkspaceSwitch, .adoptNormally)
+        assertFalse(guardState.isPending(targetWindowId: windowA2, pid: 100, now: t0 + .milliseconds(410)))
+
+        // Verification check seeing a same-workspace sibling also clears the passive guard.
+        guardState.arm(
+            targetWindowId: windowA2,
+            pid: 100,
+            knownWindowIds: [windowA2, windowA3, windowB],
+            now: t0,
+            reboundWindow: NativeFocusReboundGuard.defaultPostDestructionReboundWindow,
+            initialGracePeriod: .zero,
+            crossWorkspaceOnly: true,
+        )
+        assertFalse(guardState.consumeReassertionIfPending(
+            targetWindowId: windowA2,
+            pid: 100,
+            observedSiblingWindowId: windowA3,
+            globalFocusedWindowId: windowA2,
+            isTargetWindowAliveAndVisible: { _ in true },
+            isMouseButtonDown: false,
+            isObservedWindowOnSameWorkspaceAsTarget: true,
+            now: t0 + .milliseconds(150),
+        ))
+        assertFalse(guardState.isPending(targetWindowId: windowA2, pid: 100, now: t0 + .milliseconds(150)))
+    }
 }
