@@ -2,6 +2,11 @@ import Common
 
 @MainActor private var lastKnownNativeFocusedWindowId: OpaqueWindowId? = nil
 
+@MainActor func resetFocusCacheForTests() {
+    check(isUnitTest)
+    lastKnownNativeFocusedWindowId = nil
+}
+
 func applyFocusCacheObservation(
     decision: NativeFocusObservationDecision,
     adopt: () -> (),
@@ -20,7 +25,10 @@ func applyFocusCacheObservation(
 /// The data should flow (from nativeFocused to focused) and
 ///                      (from nativeFocused to lastKnownNativeFocusedWindowId)
 /// Alternative names: takeFocusFromMacOs, syncFocusFromMacOs
-@MainActor func updateFocusCache(_ nativeFocused: Window?) {
+@MainActor func updateFocusCache(
+    _ nativeFocused: Window?,
+    isInitialFocusInFlight: Bool = MacApp.isInitialFocusJobInFlight,
+) {
     if nativeFocused?.parent is MacosPopupWindowsContainer {
         return
     }
@@ -31,16 +39,22 @@ func applyFocusCacheObservation(
         globalFocusedWindowId: globalFocus.windowOrNil?.windowId,
         isTargetWindowAliveAndVisible: NativeFocusReboundGuard.isTargetWindowAliveAndVisible,
         isMouseButtonDown: NativeFocusReboundGuard.isAnyMouseButtonDown,
-        isInitialFocusInFlight: MacApp.isInitialFocusJobInFlight,
+        isInitialFocusInFlight: isInitialFocusInFlight,
     )
     applyFocusCacheObservation(
         decision: decision,
         adopt: {
-            if nativeFocused?.windowId != lastKnownNativeFocusedWindowId {
-                _ = nativeFocused?.focusWindow()
-                lastKnownNativeFocusedWindowId = nativeFocused?.windowId
+            if let nativeFocused {
+                if nativeFocused.windowId != lastKnownNativeFocusedWindowId {
+                    _ = nativeFocused.focusWindow()
+                    lastKnownNativeFocusedWindowId = nativeFocused.windowId
+                }
+                (nativeFocused.app as? MacApp)?.lastFocusedNativeWindowOpaqueId = nativeFocused.windowId
+            } else if !isInitialFocusInFlight {
+                // Only clear lastKnownNativeFocusedWindowId on a real nil (e.g. desktop / windowless app),
+                // not during a transient gap while initial nativeFocus() is in flight.
+                lastKnownNativeFocusedWindowId = nil
             }
-            nativeFocused?.macAppUnsafe.lastFocusedNativeWindowOpaqueId = nativeFocused?.windowId
         },
         reassert: { targetWindowId in
             Window.get(byId: targetWindowId)?.macAppUnsafe.reassertWindowFocus(targetWindowId)
