@@ -54,6 +54,102 @@ private struct FrozenFocus: AeroAny, Equatable, Sendable {
     return FrozenFocus(windowId: nil, workspaceName: monitor.visibleWorkspace.name, monitorId_oneBased: monitor.monitorId_oneBased ?? 0)
 }()
 
+struct ClobberedMonitorWorkspaceTracker: Sendable {
+    @MainActor static var shared = ClobberedMonitorWorkspaceTracker()
+
+    static let defaultExpiration: Duration = .seconds(1)
+
+    private struct Pending: Equatable, Sendable {
+        let fromWorkspaceName: String
+        let fromWindowId: OpaqueWindowId
+        let fromAppPid: pid_t
+        let toWorkspaceName: String
+        let monitorTopLeftCorner: Point
+        let prevVisibleWorkspaceName: String
+        let deadline: ContinuousClock.Instant
+    }
+
+    private var pending: Pending? = nil
+
+    mutating func record(
+        fromWorkspaceName: String,
+        fromWindowId: OpaqueWindowId?,
+        fromAppPid: pid_t?,
+        toWorkspaceName: String,
+        fromMonitorTopLeft: Point,
+        toMonitorTopLeft: Point,
+        prevVisibleWorkspaceName: String,
+        now: ContinuousClock.Instant = .now,
+    ) {
+        guard let fromWindowId,
+              let fromAppPid,
+              fromWorkspaceName != toWorkspaceName,
+              fromMonitorTopLeft != toMonitorTopLeft,
+              prevVisibleWorkspaceName != toWorkspaceName
+        else {
+            pending = nil
+            return
+        }
+        pending = Pending(
+            fromWorkspaceName: fromWorkspaceName,
+            fromWindowId: fromWindowId,
+            fromAppPid: fromAppPid,
+            toWorkspaceName: toWorkspaceName,
+            monitorTopLeftCorner: toMonitorTopLeft,
+            prevVisibleWorkspaceName: prevVisibleWorkspaceName,
+            deadline: now + ClobberedMonitorWorkspaceTracker.defaultExpiration,
+        )
+    }
+
+    mutating func clear() {
+        pending = nil
+    }
+
+    mutating func consumeIfMatching(
+        fromWorkspaceName: String,
+        fromWindowId: OpaqueWindowId,
+        fromAppPid: pid_t,
+        toWorkspaceName: String,
+        currentMonitorTopLeft: Point,
+        currentVisibleWorkspaceName: String,
+        now: ContinuousClock.Instant = .now,
+    ) -> String? {
+        guard let current = pending else { return nil }
+        pending = nil
+        guard current.fromWorkspaceName == fromWorkspaceName,
+              current.fromWindowId == fromWindowId || current.fromAppPid == fromAppPid,
+              current.toWorkspaceName == toWorkspaceName,
+              current.monitorTopLeftCorner == currentMonitorTopLeft,
+              current.prevVisibleWorkspaceName != currentVisibleWorkspaceName,
+              currentVisibleWorkspaceName == toWorkspaceName,
+              now < current.deadline
+        else { return nil }
+        return current.prevVisibleWorkspaceName
+    }
+}
+
+@MainActor func restoreClobberedMonitorWorkspaceIfNeeded(
+    fromWorkspace: Workspace,
+    fromWindowId: OpaqueWindowId,
+    fromAppPid: pid_t,
+    toWorkspace: Workspace,
+    now: ContinuousClock.Instant = .now,
+) -> Bool {
+    let targetMonitor = toWorkspace.workspaceMonitorInfo
+    guard let prevVisibleWorkspaceName = ClobberedMonitorWorkspaceTracker.shared.consumeIfMatching(
+        fromWorkspaceName: fromWorkspace.name,
+        fromWindowId: fromWindowId,
+        fromAppPid: fromAppPid,
+        toWorkspaceName: toWorkspace.name,
+        currentMonitorTopLeft: targetMonitor.rect.topLeftCorner,
+        currentVisibleWorkspaceName: targetMonitor.visibleWorkspace.name,
+        now: now,
+    ) else { return false }
+    let prevVisible = Workspace.get(byName: prevVisibleWorkspaceName)
+    guard !prevVisible.isVisible else { return false }
+    return targetMonitor.setVisibleWorkspace(prevVisible)
+}
+
 /// Global focus.
 /// Commands must be cautious about accessing this property directly. There are legitimate cases.
 /// But, in general, commands must firstly check --window-id, --workspace, AEROSPACE_WINDOW_ID env and
@@ -65,6 +161,7 @@ private struct FrozenFocus: AeroAny, Equatable, Sendable {
     let oldFocus = globalFocus
     // Normalize mruWindow when focus away from a workspace
     if oldFocus.workspace != newFocus.workspace {
+        ClobberedMonitorWorkspaceTracker.shared.clear()
         oldFocus.windowOrNil?.markAsMostRecentChild()
     }
 

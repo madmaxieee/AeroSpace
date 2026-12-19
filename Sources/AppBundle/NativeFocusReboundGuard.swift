@@ -19,6 +19,7 @@ struct NativeFocusReboundGuard: Sendable {
     @MainActor static var shared = NativeFocusReboundGuard()
 
     static let defaultReboundWindow: Duration = .milliseconds(300)
+    static let defaultPostDestructionReboundWindow: Duration = .milliseconds(500)
     static let defaultInitialGracePeriod: Duration = .milliseconds(50)
     static let defaultReassertCooldown: Duration = .milliseconds(50)
     static let defaultVerificationDelay: Duration = .milliseconds(150)
@@ -42,6 +43,7 @@ struct NativeFocusReboundGuard: Sendable {
         let initialGracePeriod: Duration
         let reassertCooldown: Duration
         let knownWindowIds: Set<OpaqueWindowId>?
+        let crossWorkspaceOnly: Bool
         var lastReassertedAt: ContinuousClock.Instant?
         var remainingReassertions: Int
         var hadSuppressedRebound: Bool
@@ -58,6 +60,7 @@ struct NativeFocusReboundGuard: Sendable {
         initialGracePeriod: Duration = defaultInitialGracePeriod,
         reassertCooldown: Duration = defaultReassertCooldown,
         maxReassertions: Int = defaultMaxReassertions,
+        crossWorkspaceOnly: Bool = false,
     ) {
         pending = Pending(
             targetWindowId: targetWindowId,
@@ -67,6 +70,7 @@ struct NativeFocusReboundGuard: Sendable {
             initialGracePeriod: initialGracePeriod,
             reassertCooldown: reassertCooldown,
             knownWindowIds: knownWindowIds,
+            crossWorkspaceOnly: crossWorkspaceOnly,
             lastReassertedAt: nil,
             remainingReassertions: maxReassertions,
             hadSuppressedRebound: false,
@@ -112,6 +116,7 @@ struct NativeFocusReboundGuard: Sendable {
         isTargetWindowAliveAndVisible: (OpaqueWindowId) -> Bool,
         isMouseButtonDown: Bool,
         isInitialFocusInFlight: Bool = false,
+        isObservedWindowOnSameWorkspaceAsTarget: Bool = false,
         now: ContinuousClock.Instant = .now,
     ) -> NativeFocusObservationDecision {
         guard var current = pending else { return .adoptNormally }
@@ -137,6 +142,10 @@ struct NativeFocusReboundGuard: Sendable {
                let nativeFocusedWindowId,
                !knownWindowIds.contains(nativeFocusedWindowId)
             {
+                pending = nil
+                return .adoptNormally
+            }
+            if current.crossWorkspaceOnly && isObservedWindowOnSameWorkspaceAsTarget {
                 pending = nil
                 return .adoptNormally
             }
@@ -172,6 +181,7 @@ struct NativeFocusReboundGuard: Sendable {
         globalFocusedWindowId: OpaqueWindowId?,
         isTargetWindowAliveAndVisible: (OpaqueWindowId) -> Bool,
         isMouseButtonDown: Bool,
+        isObservedWindowOnSameWorkspaceAsTarget: Bool = false,
         now: ContinuousClock.Instant = .now,
     ) -> Bool {
         guard var current = pending,
@@ -192,6 +202,10 @@ struct NativeFocusReboundGuard: Sendable {
                 pending = nil
                 return false
             }
+        }
+        if current.crossWorkspaceOnly && isObservedWindowOnSameWorkspaceAsTarget {
+            pending = nil
+            return false
         }
         current.hadSuppressedRebound = true
         let isCooldownPassed = current.lastReassertedAt.map { now >= $0 + current.reassertCooldown } ?? true
